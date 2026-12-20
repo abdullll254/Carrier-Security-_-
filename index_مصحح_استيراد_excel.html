@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>الناقل الأمن — إدارة ومتابعة الأسطول</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#eef2f5;--card:#fff;--ink:#172b3a;--mut:#657786;--line:#d9e1e8;--pri:#105d62;--soft:#e5f1f0;--red:#b3261e;--green:#28764b;--gold:#a86a00}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.7 Tahoma,Arial,sans-serif}
+.app{min-height:100vh}.side{background:#123b46;color:#fff;padding:8px;position:sticky;top:0;z-index:5;display:flex;overflow-x:auto;gap:4px}
+.brand{display:none}.tab{display:block;white-space:nowrap;border:0;background:transparent;color:#e7f1f1;text-align:center;padding:9px 12px;border-radius:8px;font:inherit;cursor:pointer}
+.tab[aria-current=page],.tab:hover{background:#235761}.upload{background:#235761}
+main{padding:16px;max-width:1250px;width:100%;margin:auto}h1{font-size:23px;margin:0}h2{font-size:17px;margin:20px 0 8px}.sub{color:var(--mut);margin:3px 0 18px}
+.toolbar{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:15px 0}
+.btn{border:0;border-radius:8px;background:var(--pri);color:#fff;padding:9px 14px;font:inherit;font-weight:bold;cursor:pointer}.btn.alt{background:#e6eeee;color:#16464a}.btn.red{background:#a8322b}.btn.small{padding:5px 9px;font-size:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:11px}.stat,.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}.stat span{display:block;color:var(--mut)}.stat b{font-size:21px}.hot{border-inline-start:4px solid var(--red)}
+.panel{margin:12px 0}.formgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.field label{display:block;color:var(--mut);font-size:12px;margin-bottom:3px}input,select,textarea{width:100%;border:1px solid var(--line);border-radius:7px;padding:9px;background:#fff;color:#172b3a;font:inherit}
+.tablewrap{overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:9px}table{border-collapse:collapse;width:100%;min-width:720px}th,td{padding:9px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}th{background:#eaf1f4;color:#526775;font-size:12px}td.num{text-align:left;font-variant-numeric:tabular-nums}.muted{color:var(--mut)}.redtxt{color:var(--red);font-weight:bold}.greentxt{color:var(--green);font-weight:bold}.empty{padding:25px;text-align:center;border:2px dashed var(--line);border-radius:10px;color:var(--mut)}
+.actions{display:flex;gap:5px;flex-wrap:wrap}.hide{display:none!important}.note{background:#fff8e7;border:1px solid #ead7a2;padding:12px;border-radius:9px;margin:12px 0}.ok{background:#eaf6ee;border:1px solid #b8ddc3;padding:12px;border-radius:9px;margin:12px 0}
+@media(max-width:650px){main{padding:11px}.formgrid{grid-template-columns:1fr 1fr}.tab{font-size:12px;padding:8px 10px}.stat b{font-size:18px}}
+@media(max-width:420px){.formgrid{grid-template-columns:1fr}}
+@media print{body{background:#fff;color:#000}.side,.no-print{display:none!important}main{padding:0;max-width:none}.panel,.stat,.tablewrap{box-shadow:none;border:1px solid #aaa}table{min-width:0}th,td{font-size:10px;padding:5px}}
+</style>
+</head>
+<body>
+<div class="app">
+<nav class="side">
+ <div class="brand">الناقل الأمن</div>
+ <button class="tab" data-page="home">الرئيسية</button>
+ <button class="tab" data-page="cars">السيارات</button>
+ <button class="tab" data-page="fines">المخالفات</button>
+ <button class="tab" data-page="reports">التقارير</button>
+ <label class="tab upload">رفع / تحديث Excel<input id="excel" type="file" accept=".xlsx,.xls,.xlsm" hidden></label>
+ <button class="tab" id="export">تصدير Excel</button>
+</nav>
+<main id="main"></main>
+</div>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=n=>(Number(n)||0).toLocaleString('en-US',{maximumFractionDigits:2});
+let cars=[],fines=[],page='home',editingCar=null,editingFine=null;
+const save=()=>{try{localStorage.setItem('naql-cars',JSON.stringify(cars));localStorage.setItem('naql-fines',JSON.stringify(fines));}catch(e){alert('مساحة التخزين في المتصفح غير كافية. صدّر نسخة احتياطية من البيانات.')}};
+const loadLocal=()=>{try{cars=JSON.parse(localStorage.getItem('naql-cars')||'[]');fines=JSON.parse(localStorage.getItem('naql-fines')||'[]')}catch(e){cars=[];fines=[]}};
+const norm=s=>String(s??'').trim().replace(/\s+/g,' ').replace(/[ـ]/g,'');
+const val=(row,headers,...names)=>{for(const n of names){let i=headers.findIndex(h=>norm(h)===norm(n));if(i>=0&&row[i]!=null)return row[i]}return ''};
+const dateVal=v=>{if(v instanceof Date)return v.toISOString().slice(0,10);if(typeof v==='number'&&v>20000&&v<80000){let d=XLSX.SSF.parse_date_code(v);return d?`${d.y}-${String(d.m).padStart(2,'0')}-${String(d.d).padStart(2,'0')}`:''}return String(v??'').trim()};
+const num=v=>{let n=Number(String(v??'').replace(/[,،]/g,''));return Number.isFinite(n)?n:0};
+const plateKey=s=>norm(s).replace(/\s/g,'').toUpperCase();
+const idFor=(prefix,key)=>prefix+'-'+btoa(unescape(encodeURIComponent(String(key)))).replace(/=+/g,'').replace(/[+/]/g,'').slice(0,22);
+function shell(title,sub=''){return `<h1>${title}</h1><p class="sub">${sub}</p>`}
+function printBtn(){return `<button class="btn alt no-print" onclick="window.print()">طباعة / حفظ PDF</button>`}
+function paidTotal(){return fines.reduce((s,f)=>s+num(f.paid),0)}
+function remaining(f){return Math.max(0,num(f.amount)-num(f.paid))}
+function home(){let total=fines.reduce((s,f)=>s+num(f.amount),0),p=paidTotal();return shell('لوحة التحكم','ملخص بيانات الأسطول والمخالفات المستوردة')+
+`<div class="grid"><div class="stat"><span>عدد السيارات</span><b>${cars.length}</b></div><div class="stat"><span>عدد المخالفات</span><b>${fines.length}</b></div><div class="stat"><span>إجمالي المخالفات</span><b>${money(total)}</b></div><div class="stat"><span>إجمالي التحصيل</span><b>${money(p)}</b></div><div class="stat hot"><span>المتبقي للتحصيل</span><b>${money(total-p)}</b></div></div>
+<div class="note">للتحديث: عدّل ملف Excel الأصلي ثم ارفعه مرة أخرى من زر «رفع / تحديث Excel». سيتم استبدال بيانات السيارات والمخالفات المستوردة بالنسخة الجديدة لتجنب التكرار.</div>
+<div class="toolbar"><h2>آخر المخالفات</h2>${printBtn()}</div>${fineTable(fines.slice(-10).reverse())}`}
+function field(label,name,val0='',type='text'){return `<div class="field"><label>${label}</label><input name="${name}" type="${type}" value="${esc(val0)}" ${name==='plate'?'required':''}></div>`}
+function carForm(c={}){return `<form id="carForm" class="panel"><h2>${c.id?'تعديل بيانات السيارة':'إضافة سيارة جديدة'}</h2><div class="formgrid">
+${field('رقم اللوحة','plate',c.plate)}${field('نوع السيارة','type',c.type)}${field('اسم المالك / المسؤول','owner',c.owner)}
+${field('هاتف المسؤول','ownerPhone',c.ownerPhone)}${field('اسم السائق','driver',c.driver)}${field('هوية السائق','driverId',c.driverId)}
+${field('الموديل','model',c.model)}${field('الماركة','make',c.make)}${field('انتهاء السنوية','expiry',c.expiry,'text')}
+${field('قيمة السنوية','annual',c.annual,'number')}${field('الكفالة','guarantee',c.guarantee,'number')}
+</div><div class="toolbar"><button class="btn">حفظ البيانات</button><button type="button" class="btn alt" onclick="editingCar=null;render()">إلغاء</button></div></form>`}
+function carsPage(){let rows=cars.map(c=>"<tr><td>"+esc(c.plate)+"</td><td>"+esc(c.type)+"</td><td>"+esc(c.make)+"</td><td>"+esc(c.model)+"</td><td>"+esc(c.owner)+"</td><td>"+esc(c.driver)+"</td><td>"+esc(c.ownerPhone)+"</td><td class=\"actions no-print\"><button class=\"btn small\" onclick=\"editCar('"+c.id+"')\">تعديل</button><button class=\"btn red small\" onclick=\"delCar('"+c.id+"')\">حذف</button></td></tr>").join("");return shell('إدارة السيارات','بيانات السيارات والملاك والسائقين')+carForm(editingCar||{})+'<div class=\"toolbar\"><h2>سجل السيارات ('+cars.length+')</h2>'+printBtn()+'</div>'+(cars.length?'<div class=\"tablewrap\"><table><tr><th>رقم اللوحة</th><th>النوع</th><th>الماركة</th><th>الموديل</th><th>المالك</th><th>السائق</th><th>الهاتف</th><th>إجراءات</th></tr>'+rows+'</table></div>':'<div class=\"empty\">لا توجد سيارات. ارفع ملف Excel لاستيراد البيانات.</div>')}
+function fineForm(){return `<form id="fineForm" class="panel"><h2>تسجيل مخالفة جديدة</h2><div class="formgrid">
+<div class="field"><label>السيارة</label><select name="carId" required>${cars.map(c=>`<option value="${esc(c.id)}">${esc(c.plate)} — ${esc(c.owner)}</option>`).join('')}</select></div>
+${field('تاريخ المخالفة','date',new Date().toISOString().slice(0,10),'date')}${field('نوع المخالفة','type')}${field('رقم المخالفة','ref')}${field('قيمة المخالفة','amount','','number')}${field('المبلغ المحصل','paid','0','number')}
+<div class="field"><label>المسؤول عن السداد</label><select name="responsible"><option>المالك</option><option>السائق</option><option>المالك والسائق</option></select></div><div class="field"><label>طريقة الدفع</label><select name="method"><option>نقداً</option><option>تحويل للخزينة</option></select></div></div><div class="toolbar"><button class="btn">حفظ المخالفة</button></div></form>`}
+function fineTable(list){return list.length?`<div class="tablewrap"><table><tr><th>رقم المخالفة</th><th>التاريخ</th><th>اللوحة</th><th>نوع المخالفة</th><th>سبب المخالفة</th><th>القيمة</th><th>المحصل</th><th>المتبقي</th><th>حالة السداد</th><th class="no-print">إجراءات</th></tr>${list.map(f=>{let c=cars.find(x=>x.id===f.carId);return `<tr><td>${esc(f.ref)}</td><td>${esc(f.date)}</td><td>${esc(c?.plate||f.plate||'—')}</td><td>${esc(f.type)}</td><td>${esc(f.reason)}</td><td class="num">${money(f.amount)}</td><td class="num">${money(f.paid)}</td><td class="num ${remaining(f)?'redtxt':'greentxt'}">${money(remaining(f))}</td><td>${remaining(f)>0?'غير مدفوعة':'مدفوعة'}</td><td class="actions no-print"><button class="btn small" onclick="editFine('${f.id}')">تعديل</button><button class="btn red small" onclick="delFine('${f.id}')">حذف</button></td></tr>`}).join('')}</table></div>`:'<div class="empty">لا توجد مخالفات مسجلة.</div>'}
+function finesPage(){return shell('المخالفات والتحصيل','تسجيل ومتابعة المخالفات والمبالغ المحصلة والمتبقية')+(cars.length?fineForm():'<div class="empty">استورد السيارات أولاً من ملف Excel.')+`<div class="toolbar"><h2>سجل المخالفات (${fines.length})</h2>${printBtn()}</div>`+fineTable([...fines].reverse())}
+function reports(){let t=fines.reduce((s,f)=>s+num(f.amount),0),p=paidTotal();return shell('التقارير','ملخص التحصيل وكشف تفصيلي للمخالفات')+`<div class="grid"><div class="stat"><span>إجمالي القيمة</span><b>${money(t)}</b></div><div class="stat"><span>المدفوع</span><b>${money(p)}</b></div><div class="stat hot"><span>المتبقي</span><b>${money(t-p)}</b></div></div><div class="toolbar"><h2>كشف تفصيلي</h2>${printBtn()}</div>${fineTable([...fines].reverse())}`}
+function render(){document.querySelectorAll('.tab[data-page]').forEach(b=>b.toggleAttribute('aria-current',b.dataset.page===page));$('#main').innerHTML=({home,cars:carsPage,fines:finesPage,reports})[page]();
+let cf=$('#carForm');if(cf)cf.onsubmit=e=>{e.preventDefault();let d=Object.fromEntries(new FormData(cf));if(editingCar)Object.assign(editingCar,d);else cars.push({id:crypto.randomUUID(),...d});editingCar=null;save();render()};
+let ff=$('#fineForm');if(ff)ff.onsubmit=e=>{e.preventDefault();let d=Object.fromEntries(new FormData(ff));if(editingFine)Object.assign(editingFine,d);else fines.push({id:crypto.randomUUID(),...d});editingFine=null;save();render()}}
+function editCar(id){editingCar=cars.find(c=>c.id===id);page='cars';render()}function delCar(id){if(confirm('حذف السيارة وكل ما يرتبط بها؟')){cars=cars.filter(c=>c.id!==id);fines=fines.filter(f=>f.carId!==id);save();render()}}
+function editFine(id){editingFine=fines.find(f=>f.id===id);page='fines';render()}function delFine(id){if(confirm('حذف المخالفة؟')){fines=fines.filter(f=>f.id!==id);save();render()}}
+document.querySelectorAll('.tab[data-page]').forEach(b=>b.onclick=()=>{page=b.dataset.page;editingCar=editingFine=null;render()});
+function importWorkbook(arrayBuffer){
+ if(!window.XLSX)throw Error('مكتبة قراءة Excel غير متاحة. تحقق من اتصال الإنترنت ثم أعد المحاولة.');
+ const wb=XLSX.read(arrayBuffer,{type:'array',cellDates:true});
+ const carSheet=wb.Sheets['السيارات']||wb.Sheets['بيانات المسؤول والسيارات'], fineSheet=wb.Sheets['المخالفات'];
+ if(!carSheet||!fineSheet)throw Error('لم يتم العثور على ورقتي «السيارات» أو «بيانات المسؤول والسيارات» و«المخالفات». الأوراق الموجودة: '+wb.SheetNames.join('، ')+'');
+ const cr=XLSX.utils.sheet_to_json(carSheet,{header:1,defval:''});
+ const ch=cr[0].map(norm);let importedCars=[];
+ for(let i=1;i<cr.length;i++){let r=cr[i],plate=val(r,ch,'رقم اللوحة');if(!norm(plate))continue;
+ let key=plateKey(plate);
+ importedCars.push({id:idFor('car',key),plate:String(plate).trim(),type:val(r,ch,'نوع السيارة'),owner:val(r,ch,'المالك/المسؤول','اسم المالك','المالك'),driver:val(r,ch,'المستخدم','اسم المستخدم'),ownerPhone:val(r,ch,'رقم الهاتف','هاتف المسؤول'),driverPhone:val(r,ch,'رقم الهاتف'),driverId:val(r,ch,'هوية المستخدم','هوية السائق'),model:val(r,ch,'الموديل'),make:val(r,ch,'الماركة'),expiry:dateVal(val(r,ch,'تاريخ السنوية ','تاريخ السنوية','انتهاء السنوية')),annual:num(val(r,ch,'قيمة السنوية')),guarantee:'',serial:val(r,ch,'المسلسل')});
+ }
+ const fr=XLSX.utils.sheet_to_json(fineSheet,{header:1,defval:''}),fh=fr[0].map(norm);
+ const byPlate=new Map(importedCars.map(c=>[plateKey(c.plate),c]));
+ let importedFines=[];
+ for(let i=1;i<fr.length;i++){let r=fr[i],ref=val(r,fh,'رقم المخالفة'),plate=val(r,fh,'رقم اللوحة'),amount=val(r,fh,'قيمة المخالفة');if(!norm(plate)||amount===''||amount==null)continue;
+ let c=byPlate.get(plateKey(plate));if(!c)continue;
+ let status=norm(val(r,fh,'حالة السداد')),paidCell=val(r,fh,'المبلغ المسدد','المبلغ المحصل','المحصل');let paid=paidCell!==''&&paidCell!=null?Math.min(num(amount),num(paidCell)):(/مدفوعة/.test(status)&&!/غير مدفوعة/.test(status)?num(amount):0);
+ let key=String(ref||`${plate}-${i}`)+'-'+plateKey(plate);
+ importedFines.push({id:idFor('fine',key),carId:c.id,plate:String(plate).trim(),date:dateVal(val(r,fh,'تاريخ المخالفة')),type:val(r,fh,'نوع المخالفة'),reason:val(r,fh,'سبب المخالفة'),ref:String(ref||i),amount:num(amount),paid,responsible:'غير محدد',method:'غير محدد',notes:val(r,fh,'ملاحظات')});
+ }
+ if(!importedCars.length)throw Error('لم يتم العثور على سيارات ذات أرقام لوحات في ورقة البيانات.');
+ if(!confirm(`تمت قراءة ${importedCars.length} سيارة و${importedFines.length} مخالفة. عند المتابعة سيتم استبدال السجلات الحالية بالبيانات الموجودة في الملف لتجنب التكرار. هل تريد المتابعة؟`))return;
+ cars=importedCars;fines=importedFines;save();page='home';render();
+ alert(`تم الاستيراد بنجاح:\\nالسيارات: ${cars.length}\\nالمخالفات: ${fines.length}\\nإجمالي المخالفات: ${money(fines.reduce((s,f)=>s+f.amount,0))}\\nالمدفوع وفق عمود حالة السداد: ${money(paidTotal())}\\nالمتبقي: ${money(fines.reduce((s,f)=>s+remaining(f),0))}`);
+}
+$('#excel').onchange=e=>{let file=e.target.files[0];if(!file)return;let reader=new FileReader();reader.onload=ev=>{try{importWorkbook(ev.target.result)}catch(err){alert('تعذر استيراد الملف: '+err.message)}finally{e.target.value=''}};reader.readAsArrayBuffer(file)};
+$('#export').onclick=()=>{if(!window.XLSX){alert('مكتبة Excel غير متاحة حالياً');return}let wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(cars),'السيارات');XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(fines.map(f=>({...f,remaining:remaining(f)}))),'المخالفات');XLSX.writeFile(wb,'الناقل_الأمن.xlsx')};
+loadLocal();render();
+</script>
+</body></html>
